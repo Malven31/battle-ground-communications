@@ -30,7 +30,9 @@ Made for **World of Warcraft: Forever**.
 - **Works in combat**, when callouts matter most.
 - **Everyone reads it:** the callout is plain text in battleground chat, sent as you. Your teammates need no addon.
 - **Knows the battlegrounds:** Arathi Basin's bases, Warsong Gulch's bases, ramps, tunnels and graveyards ("our" and "their" follow your faction), Alterac Valley's towers, bunkers, graveyards and mines, and Darkspear Islands' bases and flag. Their codes are drawn on the map, and `/bgc place` moves them or adds your own.
+- **Shows who holds each base** in Arathi Basin: the codes on the map are blue, red or gold, and a base under assault counts down the seconds before it is taken.
 - **Your words:** change any of the six messages in the options, or switch a call off.
+- **Your size:** make the wheel smaller or larger (20% to 150%). Near a screen edge it moves inward to stay whole on screen.
 - **Opens the battlefield map** when you enter a battleground.
 - **Light:** nothing runs outside battlegrounds, and `/bgc perf` measures what it costs inside.
 - **Try it anywhere first:** `/bgc test ab` draws Arathi Basin on your map, and the callouts show in your chat only.

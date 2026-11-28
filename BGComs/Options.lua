@@ -54,6 +54,62 @@ local function Button(parent, text, width, onClick, tooltip)
 	return b
 end
 
+-- Built without a template, so it doesn't depend on which slider templates this client has.
+local function Slider(parent, label, minValue, maxValue, step, format, get, set, tooltip)
+	local s = CreateFrame("Slider", nil, parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	s:SetOrientation("HORIZONTAL")
+	s:SetSize(170, 17)
+	s:SetHitRectInsets(0, 0, -10, 0)
+	if s.SetBackdrop then
+		s:SetBackdrop({
+			bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+			edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+			tile = true, tileSize = 8, edgeSize = 8,
+			insets = { left = 3, right = 3, top = 6, bottom = 6 },
+		})
+	end
+	s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+	s:SetMinMaxValues(minValue, maxValue)
+	s:SetValueStep(step)
+	if s.SetObeyStepOnDrag then
+		s:SetObeyStepOnDrag(true)
+	end
+
+	s.label = s:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	s.label:SetPoint("BOTTOMLEFT", s, "TOPLEFT", 0, 3)
+	s.label:SetText(label)
+	s.value = s:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	s.value:SetPoint("LEFT", s, "RIGHT", 10, 0)
+	local low = s:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	low:SetPoint("TOPLEFT", s, "BOTTOMLEFT", 2, 3)
+	low:SetText(format(minValue))
+	local high = s:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	high:SetPoint("TOPRIGHT", s, "BOTTOMRIGHT", -2, 3)
+	high:SetText(format(maxValue))
+
+	s:SetScript("OnValueChanged", function(self, value)
+		value = math.floor(value / step + 0.5) * step
+		self.value:SetText(format(value))
+		if self.refreshing then
+			return
+		end
+		set(value)
+	end)
+	Tooltip(s, label, tooltip)
+	s.Refresh = function()
+		s.refreshing = true
+		s:SetValue(get())
+		s.value:SetText(format(get()))
+		s.refreshing = false
+	end
+	controls[#controls + 1] = s
+	return s
+end
+
+local function Percent(value)
+	return string.format("%d%%", math.floor(value * 100 + 0.5))
+end
+
 -- A message text: what the call sends. <n> is the count, <loc> the place; empty switches the call off.
 local function Clean(text)
 	text = string.gsub(text or "", "[|\r\n]", "")
@@ -156,8 +212,47 @@ local function SetupOptionsPage()
 		previous = c
 	end
 
-	-- The map.
-	place(Text("GameFontNormal", "Battlefield map"), 16, 16, 14)
+	-- The map, and beside it the wheel's size.
+	local mapTitle = Text("GameFontNormal", "Battlefield map")
+	place(mapTitle, 16, 16, 10)
+
+	-- While the slider moves, the wheel shows over the left of the page at the size chosen.
+	local function previewWheel()
+		local left, bottom, _, height = panel:GetRect()
+		if not left then
+			return
+		end
+		local ratio = panel:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		-- Far enough left for the largest wheel to clear the slider.
+		ns.Wheel.Preview((left + 150) * ratio, (bottom + height / 2) * ratio, ns.WheelScale())
+	end
+	local size = Slider(panel, "Wheel size", ns.WHEEL_SCALE_MIN, ns.WHEEL_SCALE_MAX, 0.05, Percent,
+		function() return ns.WheelScale() end,
+		function(value)
+			value = math.floor(value * 100 + 0.5) / 100
+			if value ~= ns.db.wheelScale then
+				ns.db.wheelScale = value
+				ns.Fire("SETTINGS_CHANGED")
+			end
+			ns.SafeCall(previewWheel)
+		end,
+		"How large the wheel opens. The distance to drag for each count follows it. Near a screen edge the wheel "
+			.. "moves inward to stay whole on screen; your drag still starts where you clicked. Changed in combat, "
+			.. "it applies after the fight.")
+	size:SetPoint("TOPLEFT", mapTitle, "TOPLEFT", 442, -20)
+
+	local owners = CheckBox(panel, "Base owners and countdowns",
+		"The place codes on the map take the colour of who holds the base: blue for the Alliance, red for the Horde, "
+			.. "gold for nobody. While a base is under assault its code takes the attacker's colour, with the seconds "
+			.. "left before it is taken and a small bar. A \"?\" means the assault began before BGComs could see it. "
+			.. "Arathi Basin for now.",
+		function() return ns.db.showStates end,
+		function(value)
+			ns.db.showStates = value
+			ns.Fire("SETTINGS_CHANGED")
+		end)
+	owners:SetPoint("TOPLEFT", mapTitle, "TOPLEFT", 436, -72)
+
 	place(CheckBox(panel, "Open the battlefield map (Shift-M) in battlegrounds",
 		"When you enter a battleground, BGComs switches the battlefield map's own setting on, and Blizzard's map opens "
 			.. "itself. If it was closed before, its setting goes back to closed when you leave: it won't open by itself "
@@ -177,11 +272,20 @@ local function SetupOptionsPage()
 			.. "If middle-clicks on the map do nothing at all, untick this.",
 		function() return not ns.db.motion end,
 		function(value) ns.SetMotion(value and "off" or "on") end), 14, 24, 2)
+	if ns.ZOOM_MEMORY then
+		place(CheckBox(panel, "Remember the map's zoom for each battleground (experimental)",
+			"The battlefield map goes back to its whole view each time you enter a battleground. With this on, BGComs "
+				.. "remembers how you zoomed and moved each battleground's map and puts it back when you enter it again.\n\n"
+				.. "Experimental: setting the map's zoom from an addon may make the game block some of the map's own actions "
+				.. "in combat. If the game reports blocked actions or the map misbehaves, untick this and /reload.",
+			function() return ns.db.zoomRestore end,
+			function(value) ns.SetZoomRestore(value and "on" or "off") end), 14, 24, 2)
+	end
 
 	-- The messages.
-	place(Text("GameFontNormal", "Messages"), 16, 16, 14)
+	place(Text("GameFontNormal", "Messages"), 16, 16, 10)
 	place(Text("GameFontDisableSmall", "<n> is the count, <loc> the place. Empty switches a call off.", 520), 16, 14, 2)
-	y = y - 8
+	y = y - 6
 	local rowY = y
 	for i, sector in ipairs(ns.SECTORS) do
 		local box = TemplateBox(panel, sector)
@@ -197,7 +301,7 @@ local function SetupOptionsPage()
 	end), 16, 22, 4)
 
 	-- Test.
-	place(Text("GameFontNormal", "Try it outside battlegrounds"), 16, 16, 16)
+	place(Text("GameFontNormal", "Try it outside battlegrounds"), 16, 16, 10)
 	local testState = Text("GameFontHighlightSmall", "", 560)
 	local testPrint = Button(panel, "Arathi Basin, chat only", 180, function()
 		ns.SetTest("ab print")
@@ -226,7 +330,7 @@ local function SetupOptionsPage()
 	controls[#controls + 1] = testState
 
 	-- Tools.
-	place(Text("GameFontNormal", "Checks"), 16, 16, 14)
+	place(Text("GameFontNormal", "Checks"), 16, 16, 10)
 	local perf = Button(panel, "Measure performance", 170, function()
 		ns.StartPerf()
 	end, "18 seconds: BGComs' time per frame normally, with the wheel open, and paused. Stand still. Results in chat.")
@@ -238,9 +342,13 @@ local function SetupOptionsPage()
 
 	place(Text("GameFontDisableSmall",
 		"Commands: /bgc help. /bgc place CODE moves a place with your next click on the map, /bgc forget CODE undoes it.", 560),
-		16, 28, 12)
+		16, 28, 6)
 
 	panel:SetScript("OnShow", Refresh)
+	-- The size slider's preview of the wheel goes with the page.
+	panel:SetScript("OnHide", function()
+		ns.Wheel.Close()
+	end)
 
 	if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
 		category = Settings.RegisterCanvasLayoutCategory(panel, "BGComs")

@@ -115,6 +115,7 @@ ns.PROFILES = {
 		mapIDs = { 1461, 93, 1366 },
 		mapNames = { "arathi basin", "bassin arathi", "bassin d'arathi", "bassin d’arathi" },
 		flag = false,
+		captureTime = 61, -- seconds from an assault to the capture (14 captures timed: 60.5 to 61.4)
 		nodes = {
 			{ code = "ST", match = { "stable", "curie" }, x = 0.374, y = 0.292 },
 			{ code = "GM", match = { "gold mine", "mine d" }, x = 0.576, y = 0.309 },
@@ -216,6 +217,23 @@ ns.PROFILES = {
 		},
 	},
 }
+
+-- What a map point's icon says about its base. The icon is a cell of the game's map icon sheet
+-- (the point's textureIndex), the same in every language. Arathi Basin's bases have five cells
+-- each, in this order (seen in a match): nobody's, assaulted by the Alliance, the Alliance's,
+-- assaulted by the Horde, the Horde's. A base under assault becomes the attacker's after the
+-- battleground's captureTime, unless it is defended first.
+ns.POINT_STATES = {}
+for _, first in ipairs({ 16, 21, 26, 31, 36 }) do -- gold mine, lumber mill, blacksmith, farm, stables
+	ns.POINT_STATES[first] = {}
+	ns.POINT_STATES[first + 1] = { attacker = "Alliance" }
+	ns.POINT_STATES[first + 2] = { owner = "Alliance" }
+	ns.POINT_STATES[first + 3] = { attacker = "Horde" }
+	ns.POINT_STATES[first + 4] = { owner = "Horde" }
+end
+
+-- Test mode has no live bases: these stand in, by place, so the colours and the countdown show.
+local DEMO_STATES = { { owner = "Alliance" }, { attacker = "Horde" }, { owner = "Horde" }, { attacker = "Alliance" }, {} }
 
 ---------------------------------------------------------------------------------------------------
 -- Where are we?
@@ -387,6 +405,7 @@ function ns.ReadPOIs(mapID)
 						lname = type(name) == "string" and string.lower(name) or "",
 						x = x,
 						y = y,
+						tex = plainNumber(info.textureIndex), -- its icon: who holds the base (ns.POINT_STATES)
 					}
 				end
 			end
@@ -440,6 +459,7 @@ function ns.BuildNodes(ctx, mapID)
 				if not poi.used and matches(poi.lname, def.match) then
 					poi.used = true
 					node.x, node.y, node.src = poi.x, poi.y, "poi " .. tostring(poi.id)
+					node.tex = poi.tex
 					break
 				end
 			end
@@ -456,7 +476,7 @@ function ns.BuildNodes(ctx, mapID)
 			if not poi.used and poi.name and poi.name ~= "" then
 				local code = string.sub(poi.name, 1, 24)
 				if not byKey[code] then
-					local node = { code = code, key = code, x = poi.x, y = poi.y, src = "poi " .. tostring(poi.id) }
+					local node = { code = code, key = code, x = poi.x, y = poi.y, src = "poi " .. tostring(poi.id), tex = poi.tex }
 					nodes[#nodes + 1] = node
 					byKey[code] = node
 				end
@@ -489,7 +509,58 @@ function ns.BuildNodes(ctx, mapID)
 			unplaced[#unplaced + 1] = node.code
 		end
 	end
+
+	-- Who holds each place, from its map point's icon (or made up, in test mode).
+	local demo = ctx.fake and profile.captureTime
+	for i, node in ipairs(placed) do
+		local state
+		if demo then
+			state = DEMO_STATES[(i - 1) % #DEMO_STATES + 1]
+			node.demo = true
+		else
+			state = node.tex and ns.POINT_STATES[node.tex]
+		end
+		if state then
+			node.known = true
+			node.owner, node.attacker = state.owner, state.attacker
+		end
+	end
 	return placed, unplaced, pois
+end
+
+---------------------------------------------------------------------------------------------------
+-- Assaults under way: when each began, to count down to the capture. The game gives no timer for
+-- it (GetAreaPOISecondsLeft returns nothing there), so the start is the moment BGComs sees a base
+-- turn. A base already under assault when first seen (after a /reload or joining late) has no
+-- known start.
+
+local captures = {} -- [place key] = { by = faction, since = GetTime() or nil }
+local seenPlaces = {} -- [place key] = true once its state has been read in this battleground
+local captureScope
+
+local function trackCaptures(ctx, mapID, nodes)
+	local scope = tostring(ctx.key) .. ":" .. tostring(mapID) .. ":" .. tostring(ctx.instanceID)
+	if scope ~= captureScope then
+		captureScope = scope
+		wipe(captures)
+		wipe(seenPlaces)
+	end
+	local duration = ctx.profile and ctx.profile.captureTime
+	for _, node in ipairs(nodes) do
+		local capture = captures[node.key]
+		if node.attacker then
+			if not capture or capture.by ~= node.attacker then
+				capture = { by = node.attacker, since = (seenPlaces[node.key] or node.demo) and GetTime() or nil }
+				captures[node.key] = capture
+			end
+			node.captureSince, node.captureTime = capture.since, duration
+		elseif capture then
+			captures[node.key] = nil
+		end
+		if node.known then
+			seenPlaces[node.key] = true
+		end
+	end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -502,7 +573,7 @@ local lastSignature
 local function signature(ctx, mapID, nodes)
 	local parts = { tostring(ctx.key), tostring(mapID), tostring(ns.db and ns.db.test) }
 	for _, node in ipairs(nodes) do
-		parts[#parts + 1] = node.code .. "@" .. node.x .. "," .. node.y
+		parts[#parts + 1] = node.code .. "@" .. node.x .. "," .. node.y .. (node.owner or "") .. (node.attacker and ("<" .. node.attacker) or "")
 	end
 	return table.concat(parts, ";")
 end
@@ -515,6 +586,7 @@ function ns.Refresh()
 	-- In test mode with a battleground drawn, places and positions are that battleground's map's.
 	local mapID = ctx.active and (ctx.fakeMapID or ns.ShownMapID()) or nil
 	local nodes, unplaced, pois = ns.BuildNodes(ctx, mapID)
+	trackCaptures(ctx, mapID, nodes)
 	local previousKey = ns.current.key
 	ns.current = {
 		active = ctx.active,

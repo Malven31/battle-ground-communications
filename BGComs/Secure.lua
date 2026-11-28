@@ -223,9 +223,13 @@ function Secure.SyncConfig()
 	setAttr("bgc-mod", ns.db.modifier)
 	setAttr("bgc-test", (ns.db.test == "print") and "print" or "off")
 	setAttr("bgc-prefix", Secure.Prefix())
-	setAttr("bgc-size", G.size)
-	setAttr("bgc-dead", G.dead)
-	setAttr("bgc-band", G.band)
+	-- The wheel's size (options): the snippet's distances grow and shrink with it, and the wheel
+	-- draws at the size given here (ns.AppliedWheelScale), so its rings are what gets counted.
+	local scale = ns.WheelScale()
+	setAttr("bgc-size", round(G.size * scale, 1))
+	setAttr("bgc-dead", round(G.dead * scale, 0.01))
+	setAttr("bgc-band", round(G.band * scale, 0.01))
+	ns.appliedWheelScale = scale
 	setAttr("bgc-maxcount", G.maxCount)
 	setAttr("bgc-sectors", sectorsString())
 	for kind, text in pairs(cur.templates) do
@@ -344,6 +348,121 @@ local function forceClose()
 	ns.Wheel.Close()
 end
 
+---------------------------------------------------------------------------------------------------
+-- The map's zoom, remembered per map (option "zoomRestore", off by default: experimental).
+-- Switched off altogether while ns.ZOOM_MEMORY is false (Core.lua): none of this runs then.
+--
+-- Blizzard's map goes back to the whole-map view each time its map changes, so on entering a
+-- battleground. Reading the view is harmless. Putting it back is not: the only way is the map's
+-- own InstantPanAndZoom, which stores its values in the map's fields, and those are tainted when
+-- an addon made the call. The map's pins read them when they are set up, then call protected
+-- functions, which the game may block in combat. BGComs logs every blocked action ("blocked" in
+-- its log, and BGComsDB.blockedCount), so real battlegrounds tell whether this holds. Nothing is
+-- written to the map unless a zoom was saved for it.
+
+local zoomMap -- the map shown at the last tick
+local zoomSettle = 0 -- ticks left before a new map's saved zoom is put back
+local seenZoom, seenX, seenY -- the view at the last tick: saved once it has stayed put
+
+local function isNumber(value)
+	return not ns.IsSecret(value) and type(value) == "number"
+end
+
+-- The view: its zoom as a multiple of the whole-map scale, and its centre (0..1, y down).
+local function readZoom(container)
+	if not (container.GetCanvasScale and container.GetScaleForMinZoom and container.GetNormalizedHorizontalScroll
+		and container.GetNormalizedVerticalScroll) then
+		return nil
+	end
+	local ok1, scale = pcall(container.GetCanvasScale, container)
+	local ok2, minScale = pcall(container.GetScaleForMinZoom, container)
+	local ok3, x = pcall(container.GetNormalizedHorizontalScroll, container)
+	local ok4, y = pcall(container.GetNormalizedVerticalScroll, container)
+	if not (ok1 and ok2 and ok3 and ok4 and isNumber(scale) and isNumber(minScale) and isNumber(x) and isNumber(y)) then
+		return nil
+	end
+	-- Written this way so that a NaN (a map not laid out yet) is refused too.
+	if not (minScale > 0 and scale > 0 and x >= 0 and x <= 1 and y >= 0 and y <= 1) then
+		return nil
+	end
+	local zoom = scale / minScale
+	if not (zoom >= 0.5 and zoom <= 50) then
+		return nil
+	end
+	return round(zoom, 0.001), round(x, 0.001), round(y, 0.001), minScale
+end
+
+local function restoreZoom(container, mapID, zoom, minScale)
+	local saved = ns.db.zooms[mapID]
+	if type(saved) ~= "table" or type(saved.zoom) ~= "number" or type(saved.x) ~= "number" or type(saved.y) ~= "number" then
+		return
+	end
+	-- The whole map, or already there: nothing to write.
+	if saved.zoom < 1.002 or math.abs(saved.zoom - zoom) < 0.002 or not container.InstantPanAndZoom then
+		return
+	end
+	local target = saved.zoom * minScale
+	if container.GetScaleForMaxZoom then
+		local okMax, maxScale = pcall(container.GetScaleForMaxZoom, container)
+		if okMax and isNumber(maxScale) and target > maxScale then
+			target = maxScale
+		end
+	end
+	local ok, err = pcall(container.InstantPanAndZoom, container, target, saved.x, saved.y, true)
+	ns.Log("zoom_restore", { mapID = mapID, zoom = saved.zoom, x = saved.x, y = saved.y, ok = ok,
+		err = (not ok) and tostring(err) or nil })
+end
+
+local function zoomTick(map)
+	local mapID = ns.ShownMapID()
+	if not mapID then
+		return
+	end
+	local on = ns.db.zoomRestore
+	if mapID ~= zoomMap then
+		-- A new map: Blizzard has just put its view back to the whole map. Let it settle, then
+		-- restore; nothing is saved meanwhile, or that reset would replace the remembered zoom.
+		zoomMap, seenZoom = mapID, nil
+		zoomSettle = on and 2 or 0
+		return
+	end
+	if not on then
+		zoomSettle = 0
+		return
+	end
+	local container = map.ScrollContainer
+	if not container then
+		return
+	end
+	local zoom, x, y, minScale = readZoom(container)
+	if not zoom then
+		return
+	end
+	if zoomSettle > 0 then
+		if zoomSettle > 1 then
+			zoomSettle = zoomSettle - 1
+		elseif not InCombatLockdown() then
+			-- Out of combat only: the secure button follows the map's view only then.
+			zoomSettle = 0
+			restoreZoom(container, mapID, zoom, minScale)
+		end
+		return
+	end
+	if zoom ~= seenZoom or x ~= seenX or y ~= seenY then
+		seenZoom, seenX, seenY = zoom, x, y
+		return
+	end
+	local saved = ns.db.zooms[mapID]
+	if zoom < 1.002 then
+		if saved then
+			ns.db.zooms[mapID] = nil
+		end
+	elseif type(saved) ~= "table" or type(saved.zoom) ~= "number" or type(saved.x) ~= "number" or type(saved.y) ~= "number"
+		or math.abs(saved.zoom - zoom) > 0.0015 or math.abs(saved.x - x) > 0.0015 or math.abs(saved.y - y) > 0.0015 then
+		ns.db.zooms[mapID] = { zoom = zoom, x = x, y = y }
+	end
+end
+
 local refreshLeft = 0
 local openUpTicks = 0
 
@@ -370,6 +489,9 @@ local function tick(elapsed)
 		local c, v = lastRects.c, lastRects.v
 		c.l, c.b, c.w, c.h = rects.c.l, rects.c.b, rects.c.w, rects.c.h
 		v.l, v.b, v.w, v.h = rects.v.l, rects.v.b, rects.v.w, rects.v.h
+		if ns.ZOOM_MEMORY then
+			ns.SafeCall(zoomTick, map)
+		end
 	end
 
 	-- Map zoomed, panned or moved during combat, or opened during combat (the button can't be shown
@@ -699,8 +821,13 @@ end)
 ns.AddDebugPart("secure", function()
 	local part = { created = overlay ~= nil, passThrough = Secure.passThrough, pendingConfig = pendingConfig,
 		homeKey = homeKey, lastRects = lastRects, prefix = Secure.Prefix(),
-		mapSetting = mapSetting(), mapRestore = ns.db.mapRestore, autoMap = ns.db.autoMap }
+		mapSetting = mapSetting(), mapRestore = ns.db.mapRestore, autoMap = ns.db.autoMap,
+		wheelScale = ns.appliedWheelScale, zoomMap = zoomMap, zoomSettle = zoomSettle }
 	local map = _G.BattlefieldMapFrame
+	if map and map.ScrollContainer and map:IsVisible() then
+		local zoom, x, y, minScale = readZoom(map.ScrollContainer)
+		part.zoom = { zoom = zoom, x = x, y = y, minScale = minScale }
+	end
 	part.map = map and {
 		loaded = true,
 		visible = map:IsVisible(),
@@ -723,6 +850,7 @@ ns.AddDebugPart("secure", function()
 		}
 		part.attributes = {}
 		for _, name in ipairs({ "type", "useOnKeyDown", "macrotext", "bgc-active", "bgc-mod", "bgc-test", "bgc-prefix",
+			"bgc-size", "bgc-dead", "bgc-band",
 			"bgc-l", "bgc-b", "bgc-w", "bgc-h", "bgc-ax", "bgc-bx", "bgc-ay", "bgc-by", "bgc-pw", "bgc-ph",
 			"bgc-nodes", "bgc-sectors", "bgc-open", "bgc-loc", "bgc-msg", "bgc-res", "bgc-seq", "bgc-downseq",
 			"bgc-mx", "bgc-my", "bgc-dx", "bgc-dy" }) do

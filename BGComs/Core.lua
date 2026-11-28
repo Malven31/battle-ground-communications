@@ -81,6 +81,7 @@ end
 local DEFAULTS = {
 	modifier = "none", -- none | alt | ctrl | shift: the key held with the middle button
 	showNodes = true, -- the location codes drawn on the battlefield map
+	showStates = true, -- those codes coloured by who holds the base, with a countdown during an assault
 	test = "off", -- off | print (shown in your chat only) | say (sent with /s, to try the real send)
 	testProfile = "grid", -- grid | ab | wsg | av | dsi: what test mode puts on the map
 	testMapID = nil, -- the map whose art test mode draws (nil: found by name)
@@ -88,8 +89,33 @@ local DEFAULTS = {
 	autoMap = true, -- switch the battlefield map's own setting on in battlegrounds (Blizzard opens it)
 	places = {}, -- [mapID] = { [code] = { x = 0..1, y = 0..1 } }: positions set with /bgc place
 	templates = {}, -- [kind] = text: your own message texts ("" switches a call off)
+	wheelScale = 1, -- the wheel's size, WHEEL_SCALE_MIN to WHEEL_SCALE_MAX
+	zoomRestore = false, -- experimental: put the battlefield map's zoom back when its map comes up again
+	zooms = {}, -- [mapID] = { zoom = times the whole-map view, x = 0..1, y = 0..1 (centre of the view) }
 }
 ns.DEFAULTS = DEFAULTS
+
+ns.WHEEL_SCALE_MIN, ns.WHEEL_SCALE_MAX = 0.2, 1.5
+
+-- The map's zoom memory (Secure.lua) is switched off in this version: putting the zoom back hasn't
+-- been through a battleground yet. While this is false it has no option and no command, and
+-- no zoom is remembered or put back, whatever the saved zoomRestore setting says.
+ns.ZOOM_MEMORY = false
+
+-- The wheel's size as set in the options.
+function ns.WheelScale()
+	local value = ns.db and ns.db.wheelScale
+	if type(value) ~= "number" then
+		return 1
+	end
+	return math.min(math.max(value, ns.WHEEL_SCALE_MIN), ns.WHEEL_SCALE_MAX)
+end
+
+-- The size the secure button works with: it only takes a new one out of combat (Secure.lua), and
+-- the wheel must draw what the release will send.
+function ns.AppliedWheelScale()
+	return ns.appliedWheelScale or ns.WheelScale()
+end
 
 local function fillGaps(target, source)
 	for key, value in pairs(source) do
@@ -213,7 +239,12 @@ function ns.SaveDebug()
 			showNodes = ns.db.showNodes,
 			test = ns.db.test,
 			motion = ns.db.motion,
+			wheelScale = ns.db.wheelScale,
+			zoomRestore = ns.db.zoomRestore,
+			zoomMemory = ns.ZOOM_MEMORY,
 		}),
+		zooms = ns.Plain(ns.db.zooms),
+		blockedCount = ns.db.blockedCount,
 		places = ns.Plain(ns.db.places),
 		unknownEvents = ns.Plain(ns.unknownEvents),
 		errors = ns.Plain(ns.errors),
@@ -407,7 +438,15 @@ local function onBlocked(event, addonName, func)
 	if addonName ~= ADDON then
 		return
 	end
-	ns.Log("blocked", { event = event, func = ns.Plain(func) })
+	-- Counted in the saved variables; only the first ten of a session go into the log, so a
+	-- repeating one can't push the callouts out of it.
+	ns.blockedSeen = (ns.blockedSeen or 0) + 1
+	if ns.db then
+		ns.db.blockedCount = (ns.db.blockedCount or 0) + 1
+	end
+	if ns.blockedSeen <= 10 then
+		ns.Log("blocked", { event = event, func = ns.Plain(func), n = ns.blockedSeen })
+	end
 	if not ns.warnedBlocked then
 		ns.warnedBlocked = true
 		ns.Print("the game blocked an action (" .. tostring(ns.Plain(func)) .. "). Please /bgc debug, then /reload, and report it.")
@@ -429,6 +468,11 @@ function ns.PrintHelp()
 	print("   |cffffd100/bgc nodes|r - show or hide the place codes on the map")
 	print("   |cffffd100/bgc place CODE|r - your next click on the map puts CODE there (out of combat); |cffffd100/bgc forget CODE|r undoes it")
 	print("   |cffffd100/bgc mod alt|ctrl|shift|none|r - the key held with the middle button")
+	print("   |cffffd100/bgc owners|r - colour the place codes by who holds the base, with a countdown during an assault (on or off)")
+	print("   |cffffd100/bgc scale 20-150|r - the wheel's size, in percent")
+	if ns.ZOOM_MEMORY then
+		print("   |cffffd100/bgc zoom on|off|r - experimental: remember the map's zoom for each battleground")
+	end
 	print("   |cffffd100/bgc perf|r - measure what BGComs costs per frame (18 s; best with /bgc test ab and Shift-M open)")
 	print("   |cffffd100/bgc debug|r - save the current state into the saved variables")
 	if ns.StatusLine then
@@ -505,6 +549,47 @@ function ns.SetMotion(rest)
 	ns.Fire("SETTINGS_CHANGED")
 end
 
+-- /bgc scale 85 (percent) or 0.85.
+function ns.SetWheelScale(rest)
+	local value = tonumber((string.gsub(rest or "", "%%", "")))
+	if not value then
+		ns.Print(string.format("/bgc scale %d to %d, in percent (now: %d).", ns.WHEEL_SCALE_MIN * 100, ns.WHEEL_SCALE_MAX * 100,
+			math.floor(ns.WheelScale() * 100 + 0.5)))
+		return
+	end
+	if value > 5 then
+		value = value / 100
+	end
+	value = math.min(math.max(value, ns.WHEEL_SCALE_MIN), ns.WHEEL_SCALE_MAX)
+	ns.db.wheelScale = math.floor(value * 100 + 0.5) / 100
+	ns.Print(string.format("wheel size %d%%.", math.floor(ns.db.wheelScale * 100 + 0.5))
+		.. (InCombatLockdown() and " It applies after the fight." or ""))
+	ns.Fire("SETTINGS_CHANGED")
+end
+
+function ns.SetZoomRestore(rest)
+	local mode = string.lower(rest or "")
+	if mode == "on" or mode == "off" then
+		ns.db.zoomRestore = (mode == "on")
+	elseif mode == "forget" then
+		wipe(ns.db.zooms)
+		ns.Print("remembered zooms forgotten.")
+		return
+	elseif mode ~= "" then
+		ns.Print("/bgc zoom on | off | forget (now: " .. (ns.db.zoomRestore and "on" or "off") .. ")")
+		return
+	else
+		ns.db.zoomRestore = not ns.db.zoomRestore
+	end
+	if ns.db.zoomRestore then
+		ns.Print("the map's zoom is now remembered for each battleground, and put back when you enter it again. "
+			.. "|cffff8000Experimental|r: if the game reports blocked actions or the map misbehaves, /bgc zoom off, then /reload.")
+	else
+		ns.Print("map zoom memory off. /reload clears what it changed in the map.")
+	end
+	ns.Fire("SETTINGS_CHANGED")
+end
+
 -- "Middle-click", or "Alt + middle-click" with a modifier.
 function ns.ClickLabel()
 	local mod = ns.db and ns.db.modifier or "none"
@@ -542,6 +627,14 @@ SlashCmdList.BGCOMS = function(message)
 		ns.SetModifier(rest)
 	elseif command == "motion" then
 		ns.SetMotion(rest)
+	elseif command == "owners" then
+		ns.db.showStates = not ns.db.showStates
+		ns.Print("base owners and capture countdowns on the map " .. (ns.db.showStates and "shown." or "hidden."))
+		ns.Fire("SETTINGS_CHANGED")
+	elseif command == "scale" then
+		ns.SetWheelScale(rest)
+	elseif command == "zoom" and ns.ZOOM_MEMORY then
+		ns.SetZoomRestore(rest)
 	elseif command == "debug" then
 		ns.SafeCall(ns.SaveDebug)
 	elseif command == "perf" then

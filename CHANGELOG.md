@@ -2,6 +2,17 @@
 
 Each version has a section `## <version> (<date>)` summarising, for players, what is new (`### New`), fixed (`### Fixed`) and changed (`### Changed`). That section, and only that section, is sent to CurseForge as the changelog of the version's file, so it shows on the website and in the CurseForge app. A beta (`1.1.0-beta1`) uses its own section if it has one, otherwise the section of its final version (`1.1.0`). The full feature list is in FEATURES.md.
 
+## 1.1.0 (unreleased)
+
+### New
+
+- Arathi Basin: the place codes on the map show who holds each base, blue for the Alliance, red for the Horde, gold for nobody. While a base is under assault, its code takes the attacker's colour and counts down the seconds before it is taken, with a small bar (option "Base owners and countdowns", or `/bgc owners`).
+- Wheel size: a slider in the options (20% to 150%, or `/bgc scale 80`). The distance to drag for each count follows the size.
+
+### Changed
+
+- Near a screen edge, the wheel moves inward so that all of it stays on screen. Your drag still starts where you clicked.
+
 ## 1.0.1 (2026-11-23)
 
 ### Changed

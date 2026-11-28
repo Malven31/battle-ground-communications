@@ -10,6 +10,8 @@ On the battlefield map (Shift-M), press the middle mouse button near a place and
 - **Releasing in the centre cancels**, and so does a release far from the wheel.
 - The wheel shows the message the release will send, under it.
 - Each call has its own icon: a warning sign for INC, an eye for SPOTTED, a shield for HELP, arrows for OMW, a tick for CLEAR, and the enemy's flag for EFC (red against the Horde, blue against the Alliance). The call under the cursor lights up in gold.
+- **Size:** the wheel can be made smaller or larger (20% to 150%). The distance to drag for each count follows it.
+- **Near a screen edge** the wheel moves inward so that all of it stays on screen. The drag is still measured from where you clicked, so directions and distances don't change; the wheel shows your drag from its own centre.
 
 The message goes out in battleground chat as plain text, sent as you, so everyone reads it, with or without the addon. During a match the game doesn't let addons send chat on their own, so the click runs a secure macro, chosen by a secure snippet from the click and the drag. That works in combat.
 
@@ -22,6 +24,8 @@ The message goes out in battleground chat as plain text, sent as you, so everyon
 | Alterac Valley | `DBN`, `DBS`, `IWB`, `SHB`, `IBT`, `TP`, `EFW`, `WFW`, the graveyards, the mines... | The map's own points. Points without a code keep their own name |
 | Darkspear Islands | `tower`, `cove`, `ruins`, `camp`, `flag` (the banner in the middle) | The map's own points, or built-in positions |
 | Any other battleground | Its map points | Under their own names |
+
+**Who holds each base (Arathi Basin):** a place's code is blue when the Alliance holds the base, red for the Horde, gold for nobody. While a base is under assault its code takes the attacker's colour, followed by the seconds left before it is taken, with a small bar shrinking under it. The game gives no timer for this, so BGComs counts from the moment it sees the base turn: after a `/reload`, or when you join a match under way, a base already under assault shows "?" until its next change. `/bgc owners` or the option switches it off.
 
 The codes are drawn on the battlefield map, above each place (`/bgc nodes` hides them). `/bgc place CODE` moves a place, or adds one of your own, with your next click on the map (out of combat). `/bgc forget CODE` undoes it. Places are kept per map.
 
@@ -37,6 +41,8 @@ The codes are drawn on the battlefield map, above each place (`/bgc nodes` hides
 Options > AddOns > BGComs, `/bgc`, or the addon compartment:
 
 - **The click:** middle-click, or Alt, Ctrl or Shift + middle-click.
+- **Wheel size:** a slider; the wheel shows at the chosen size while you drag it.
+- **Base owners and countdowns:** the colours and the capture countdown on the place codes (Arathi Basin).
 - **Open the battlefield map in battlegrounds.**
 - **Show the place codes on the map.**
 - **Map tooltips under the click area:** untick it if middle-clicks on the map do nothing at all.
@@ -67,5 +73,7 @@ BGComs runs nothing per frame outside battlegrounds and test mode. In a battlegr
 | `/bgc nodes` | Place codes on the map, on or off |
 | `/bgc mod none\|alt\|ctrl\|shift` | The key held with the middle button |
 | `/bgc motion on\|off` | Whether the click area takes mouse motion (off keeps the map's tooltips) |
+| `/bgc owners` | Base owners and capture countdowns on the map, on or off |
+| `/bgc scale 20-150` | The wheel's size, in percent |
 | `/bgc perf` | Measure the cost per frame |
 | `/bgc debug` | Save the state for a bug report |

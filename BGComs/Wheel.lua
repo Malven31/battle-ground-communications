@@ -203,10 +203,12 @@ for _, sector in ipairs(ns.SECTORS) do
 		part.label:SetPoint("BOTTOM", wheel, "CENTER", ix, iy + LABEL_GAP_Y)
 	elseif a > math.pi - q and a <= math.pi + q then
 		part.label:SetPoint("RIGHT", wheel, "CENTER", ix - LABEL_GAP_X, iy)
+		part.labelLeft = LABEL_GAP_X - ix -- how far left of the centre the name starts growing
 	elseif a > math.pi + q and a <= 2 * math.pi - q then
 		part.label:SetPoint("TOP", wheel, "CENTER", ix, iy - LABEL_GAP_Y)
 	else
 		part.label:SetPoint("LEFT", wheel, "CENTER", ix + LABEL_GAP_X, iy)
+		part.labelRight = ix + LABEL_GAP_X
 	end
 
 	part.rim = newArc(DISC / 2 - 3, sector.from + 1, sector.to - 1, 4, GOLD_R, GOLD_G, GOLD_B, 1)
@@ -247,12 +249,61 @@ introScale:SetScaleFrom(0.9, 0.9)
 introScale:SetScaleTo(1, 1)
 introScale:SetDuration(0.09)
 
-local centerX, centerY = 0, 0
+-- Everything below is in UIParent units, except what is drawn on the wheel: the wheel frame has its
+-- own scale (the size set in the options), so a length on it is the UIParent length / scale.
+local scale = 1
+local pressX, pressY = 0, 0 -- where the button went down: the drag is measured from here
+local centerX, centerY = 0, 0 -- where the wheel is drawn: the press point, moved inward near a screen edge
 local location
 local lastSector, lastBand, lastCancel
 local lastX, lastY
 local upSince
 local sweepStart -- set by the performance test: a simulated cursor
+local previewUntil -- set by the options' size slider: the wheel shown for a moment, no cursor
+
+-- How far the wheel's art reaches from its centre, in its own units, measured once: the disc, the
+-- names beside the side icons, and the message under the disc.
+local reach
+
+local function measureReach()
+	local edge = DISC / 2 + 8
+	reach = { l = edge, r = edge, t = edge, b = DISC / 2 + 25 + PREVIEW_SIZE / 2 + 14 }
+	for _, part in pairs(parts) do
+		local width = part.label:GetStringWidth()
+		if type(width) ~= "number" or width <= 0 then
+			width = 80
+		end
+		if part.labelRight then
+			reach.r = math.max(reach.r, part.labelRight + width + 16)
+		elseif part.labelLeft then
+			reach.l = math.max(reach.l, part.labelLeft + width + 16)
+		end
+	end
+end
+
+-- The wheel's centre for a press at (x, y): the press point, moved inward as far as it takes for
+-- the whole wheel to stay on screen. The drag is still measured from the press point (so is the
+-- secure button's), so near an edge the cursor isn't at the wheel's centre: the wheel then shows
+-- the drag, from its own centre.
+local function onScreen(x, y)
+	if not reach then
+		measureReach()
+	end
+	local width, height = UIParent:GetWidth(), UIParent:GetHeight()
+	local minX, maxX = reach.l * scale, width - reach.r * scale
+	local minY, maxY = reach.b * scale, height - reach.t * scale
+	if minX <= maxX then
+		x = math.min(math.max(x, minX), maxX)
+	else
+		x = width / 2
+	end
+	if minY <= maxY then
+		y = math.min(math.max(y, minY), maxY)
+	else
+		y = height / 2
+	end
+	return x, y
+end
 
 local function paint(sector, band, disabled)
 	for s, part in pairs(parts) do
@@ -292,43 +343,14 @@ local function paint(sector, band, disabled)
 	locText:SetTextColor(v, v, v)
 end
 
-local function track()
-	local x, y
-	if sweepStart then
-		-- /bgc perf: a cursor sweeping round and in and out, so the wheel repaints all the time.
-		local t = GetTime() - sweepStart
-		local radius = 10 + (OUTER + 30) * (0.5 + 0.5 * math.sin(t * 2.3))
-		x, y = centerX + radius * math.cos(t * 3.1), centerY + radius * math.sin(t * 3.1)
-	else
-		local scale = UIParent:GetEffectiveScale()
-		x, y = GetCursorPosition()
-		x, y = x / scale, y / scale
-
-		-- The release is the secure button's; if it never comes (button released elsewhere),
-		-- close. A short grace, so a release whose click is on its way isn't taken for an abandon.
-		if IsMouseButtonDown("MiddleButton") then
-			upSince = nil
-		else
-			upSince = upSince or GetTime()
-			if GetTime() - upSince > 0.25 then
-				Wheel.Close()
-				ns.Fire("WHEEL_ABANDONED")
-				return
-			end
-		end
-	end
-	if x == lastX and y == lastY then
-		return
-	end
-	lastX, lastY = x, y
-
-	local dx, dy = x - centerX, y - centerY
+-- Draws a drag of (dx, dy), in the wheel's own units: the pointer, the selection, the texts.
+local function show(dx, dy)
 	local sector, count, band, disabled = ns.Classify(dx, dy, ns.current.templates)
 
 	if dx * dx + dy * dy >= G.dead * G.dead then
 		local angle = math.atan2(dy, dx)
-		local reach = math.min(math.sqrt(dx * dx + dy * dy), OUTER + 8)
-		pointerLine:SetEndPoint("CENTER", wheel, reach * math.cos(angle), reach * math.sin(angle))
+		local length = math.min(math.sqrt(dx * dx + dy * dy), OUTER + 8)
+		pointerLine:SetEndPoint("CENTER", wheel, length * math.cos(angle), length * math.sin(angle))
 		pointerLine:Show()
 	else
 		pointerLine:Hide()
@@ -354,6 +376,46 @@ local function track()
 	end
 end
 
+local function track()
+	if previewUntil then
+		if GetTime() > previewUntil then
+			Wheel.Close()
+		end
+		return
+	end
+	local x, y
+	if sweepStart then
+		-- /bgc perf: a cursor sweeping round and in and out, so the wheel repaints all the time.
+		local t = GetTime() - sweepStart
+		local radius = (10 + (OUTER + 30) * (0.5 + 0.5 * math.sin(t * 2.3))) * scale
+		x, y = pressX + radius * math.cos(t * 3.1), pressY + radius * math.sin(t * 3.1)
+	else
+		local ui = UIParent:GetEffectiveScale()
+		x, y = GetCursorPosition()
+		x, y = x / ui, y / ui
+
+		-- The release is the secure button's; if it never comes (button released elsewhere),
+		-- close. A short grace, so a release whose click is on its way isn't taken for an abandon.
+		if IsMouseButtonDown("MiddleButton") then
+			upSince = nil
+		else
+			upSince = upSince or GetTime()
+			if GetTime() - upSince > 0.25 then
+				Wheel.Close()
+				ns.Fire("WHEEL_ABANDONED")
+				return
+			end
+		end
+	end
+	if x == lastX and y == lastY then
+		return
+	end
+	lastX, lastY = x, y
+
+	-- The drag from the press point, as the secure button measures it.
+	show((x - pressX) / scale, (y - pressY) / scale)
+end
+
 wheel:SetScript("OnUpdate", function()
 	local t0, kb0 = ns.PerfBegin()
 	ns.SafeCall(track)
@@ -371,32 +433,60 @@ local function setFlagIcon()
 	end
 end
 
--- Opens the wheel at the cursor (or at the screen centre with a simulated cursor: `sweep`).
-function Wheel.Open(loc, sweep)
-	local scale = UIParent:GetEffectiveScale()
-	if sweep then
-		centerX, centerY = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
-		sweepStart = GetTime()
-	else
-		local x, y = GetCursorPosition()
-		centerX, centerY = x / scale, y / scale
-		sweepStart = nil
-	end
+-- Puts the wheel on screen for a press at (pressX, pressY), at the current scale.
+local function place(loc, animate)
+	centerX, centerY = onScreen(pressX, pressY)
 	location = loc or "?"
 	locText:SetText(location)
 	countText:SetText("")
 	movedText:SetShown(ns.mapMoved and true or false)
 	setFlagIcon()
 	lastSector, lastBand, lastCancel, lastX, lastY, upSince = false, false, nil, nil, nil, nil
+	if wheel:GetScale() ~= scale then
+		wheel:SetScale(scale)
+	end
 	wheel:ClearAllPoints()
-	wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", centerX, centerY)
+	-- Offsets are in the wheel's own (scaled) units.
+	wheel:SetPoint("CENTER", UIParent, "BOTTOMLEFT", centerX / scale, centerY / scale)
 	wheel:Show()
-	intro:Restart()
+	if animate then
+		intro:Restart()
+	end
+end
+
+-- Opens the wheel at the cursor (or at the screen centre with a simulated cursor: `sweep`).
+function Wheel.Open(loc, sweep)
+	scale = ns.AppliedWheelScale()
+	previewUntil = nil
+	if sweep then
+		pressX, pressY = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
+		sweepStart = GetTime()
+	else
+		local ui = UIParent:GetEffectiveScale()
+		local x, y = GetCursorPosition()
+		pressX, pressY = x / ui, y / ui
+		sweepStart = nil
+	end
+	place(loc, true)
 	track()
+end
+
+-- The wheel at size `size`, drawn round (x, y) (UIParent units) for a moment, with a "3 inc" drag:
+-- what the options' slider shows while it is dragged.
+function Wheel.Preview(x, y, size)
+	local wasShown = wheel:IsShown() and previewUntil ~= nil
+	scale = size
+	sweepStart = nil
+	pressX, pressY = x, y
+	place("GM", not wasShown)
+	movedText:Hide()
+	previewUntil = GetTime() + 1.5
+	show(0, G.dead + G.band * 2.5)
 end
 
 function Wheel.Close()
 	sweepStart = nil
+	previewUntil = nil
 	wheel:Hide()
 end
 
@@ -555,9 +645,72 @@ local function getMark(i)
 		mark.bg:SetColorTexture(0, 0, 0, 0.45)
 		mark.bg:SetPoint("TOPLEFT", mark.text, "TOPLEFT", -3, 1)
 		mark.bg:SetPoint("BOTTOMRIGHT", mark.text, "BOTTOMRIGHT", 3, -1)
+		-- The time left of an assault: a thin bar under the code, shrinking to the left.
+		mark.bar = labels:CreateTexture(nil, "OVERLAY")
+		mark.bar:SetPoint("TOPLEFT", mark.bg, "BOTTOMLEFT", 0, 0)
+		mark.bar:SetHeight(2)
+		mark.bar:Hide()
 		marks[i] = mark
 	end
 	return mark
+end
+
+-- Who holds a place: its code in the Alliance's blue or the Horde's red (gold: nobody's, or not
+-- known). Under assault it takes the attacker's colour, with the seconds left before the capture
+-- in white and the bar under it.
+local SIDE_COLORS = { Alliance = { 0.35, 0.68, 1 }, Horde = { 1, 0.3, 0.25 } }
+
+local function paintStates()
+	local on = ns.db.showStates
+	local now = GetTime()
+	for i = 1, #marks do
+		local mark = marks[i]
+		local node = mark.node
+		if node then
+			local side = on and (node.attacker or node.owner) or nil
+			if side ~= mark.side then
+				mark.side = side
+				local color = side and SIDE_COLORS[side]
+				if color then
+					mark.text:SetTextColor(color[1], color[2], color[3], 1)
+					mark.bar:SetColorTexture(color[1], color[2], color[3], 1)
+				else
+					mark.text:SetTextColor(GOLD_R, GOLD_G, GOLD_B, 1)
+				end
+			end
+			local suffix, fraction
+			if on and node.attacker and node.captureTime then
+				if node.captureSince then
+					local left = node.captureTime - (now - node.captureSince)
+					if node.demo then
+						-- Test mode: the made-up assault starts over when it ends.
+						left = node.captureTime - (now - node.captureSince) % node.captureTime
+					end
+					if left < 0 then
+						left = 0
+					end
+					suffix = math.ceil(left)
+					fraction = left / node.captureTime
+				else
+					suffix = "?" -- under assault since before BGComs could see it
+				end
+			end
+			if suffix ~= mark.suffix or node.code ~= mark.code then
+				mark.suffix, mark.code = suffix, node.code
+				mark.text:SetText(suffix and (node.code .. " |cffffffff" .. suffix .. "|r") or node.code)
+			end
+			if fraction then
+				local width = mark.text:GetStringWidth()
+				if type(width) ~= "number" or width <= 0 then
+					width = 30
+				end
+				mark.bar:SetWidth(math.max(1, (width + 6) * fraction))
+				mark.bar:Show()
+			elseif mark.bar:IsShown() then
+				mark.bar:Hide()
+			end
+		end
+	end
 end
 
 -- The name only, above the place: the map's own icon there (a base's red or blue owner) stays
@@ -575,18 +728,26 @@ local function layoutLabels(rects)
 		if inside then
 			mark.text:ClearAllPoints()
 			mark.text:SetPoint("BOTTOM", labels, "BOTTOMLEFT", x, y + LABEL_LIFT)
-			mark.text:SetText(node.code)
+			-- Its text and colour are paintStates' (below): given a new place, it starts afresh.
+			if mark.node ~= node then
+				mark.node, mark.code, mark.suffix, mark.side = node, nil, nil, false
+			end
 			mark.text:Show()
 			mark.bg:Show()
 		else
+			mark.node = nil
 			mark.text:Hide()
 			mark.bg:Hide()
+			mark.bar:Hide()
 		end
 	end
 	for i = #nodes + 1, #marks do
+		marks[i].node = nil
 		marks[i].text:Hide()
 		marks[i].bg:Hide()
+		marks[i].bar:Hide()
 	end
+	paintStates()
 end
 
 -- Last layout inputs, compared value by value (no string built every tick).
@@ -645,6 +806,10 @@ function MapVisuals.Update(rects)
 			warning:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT", c.l + c.w / 2, c.b + c.h + 16)
 		end
 		warning:SetShown(ns.mapMoved and true or false)
+	end
+	-- The countdowns tick with the tracker (5 times a second); texts change once a second.
+	if ns.db.showNodes then
+		paintStates()
 	end
 end
 

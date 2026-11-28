@@ -48,6 +48,8 @@ Try it outside battlegrounds first: `/bgc test ab` draws Arathi Basin on your Sh
 | `/bgc place CODE` | Your next click on the map puts the place CODE there (out of combat); `/bgc forget CODE` undoes it |
 | `/bgc nodes` | Shows or hides the place codes on the map |
 | `/bgc mod alt` | Alt + middle-click instead of a plain middle-click (`ctrl`, `shift`, `none`) |
+| `/bgc scale 80` | The wheel's size, in percent (20 to 150; also a slider in the options) |
+| `/bgc owners` | Shows or hides who holds each base, and the capture countdown, on the place codes (Arathi Basin) |
 | `/bgc perf` | Measures BGComs' cost per frame |
 | `/bgc debug` | Saves BGComs' state into its saved variables, for bug reports |
 
@@ -57,6 +59,8 @@ Try it outside battlegrounds first: `/bgc test ab` draws Arathi Basin on your Sh
 - **The battlefield map is the click area.** If it is zoomed, panned or opened during combat, a warning says the place may be off until the fight ends.
 - **Leaving a battleground:** if the map was closed before, it won't open by itself outside battlegrounds, but it stays on screen until you press Shift-M. Closing Blizzard's map from an addon can cause errors in it.
 - **Places:** Arathi Basin, Alterac Valley and Darkspear Islands use the map's own points. Warsong Gulch uses built-in positions. `/bgc place` adjusts any of them.
+- **Who holds what (Arathi Basin):** a place's code is blue for the Alliance, red for the Horde, gold for nobody. Under assault it takes the attacker's colour and counts down the seconds before the base is taken.
+- **The wheel's size** is yours to set (20% to 150%). Near a screen edge the wheel moves inward so that all of it stays on screen; your drag still starts where you clicked.
 
 ## Reporting a bug
 
