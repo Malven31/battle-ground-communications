@@ -13,7 +13,9 @@ To show one in the description or the README, commit it here and load it in the 
 | `bgcoms_1.gif` | In the game, Arathi Basin's battlefield map: a middle-click on BS opens the wheel, a drag three rings out towards SPOTTED (x3), the release sends "3 spotted BS" (367×253, 60 frames, 4.2 s, 3.2 MB) | One gesture | Middle-click a base, drag towards a call: further means more enemies. Release, and it is in battleground chat. |
 | `options.png` | The options page (`/bgc`), in the game: the click, the battlefield map settings, the six messages, the test and check buttons (710×643). The game's "Capture d'écran sauvegardée" (screenshot saved) message shows over its middle | Options | Choose the click, write your own messages, and try it all outside battlegrounds. |
 
-`description.md` and the repository's README show the GIF, loaded from this folder. Checked frame by frame (2026-11-22): only the map, the wheel, the game's base tooltip and the callout. No chat window, no player frame, no readable name. `options.png` (2026-11-22, committed 2026-11-23) shows only the options page: no name.
+| `screen_in_game.png` | In the game, an Arathi Basin match with 1.1.0: the wheel at a reduced size on LM, dragged four rings out towards SPOTTED ("4 spotted LM"), and the place codes in their owners' colours, with GM under assault and its countdown at 19 (374×328) | Who holds what | The place codes show each base's owner, and count down an assault. The wheel is at the size you choose. |
+
+`screen_in_game.png` (2026-11-28) shows only the map, the wheel and the callout's label: no name. `description.md` and the repository's README show the GIF, loaded from this folder. Checked frame by frame (2026-11-22): only the map, the wheel, the game's base tooltip and the callout. No chat window, no player frame, no readable name. `options.png` (2026-11-22, committed 2026-11-23) shows only the options page: no name.
 
 ## Illustrations in this folder
 
